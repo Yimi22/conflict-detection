@@ -1,0 +1,33 @@
+# Core Dependencies
+pydantic>=2.0.0
+langchain>=0.1.0
+langchain-community>=0.0.20
+langchain-openai>=0.0.5
+
+# Vector Store
+faiss-cpu>=1.7.4
+chromadb>=0.4.0
+sentence-transformers>=2.2.0
+
+# Network Simulation (可选，如果通过Docker使用则不需要)
+# mininet>=2.3.0  # Mininet网络模拟器（Linux环境或Docker）
+# ryu>=4.34  # Ryu SDN控制器（如果通过REST API调用则不需要）
+# paramiko>=2.12.0  # SSH连接（如果通过SSH连接Mininet）
+
+# Utilities
+python-dotenv>=1.0.0
+typing-extensions>=4.8.0
+
+# Testing (Optional)
+pytest>=7.4.0
+pytest-cov>=4.1.0
+
+# Web UI
+gradio>=4.0.0
+
+# API Server
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+python-multipart>=0.0.6
+httpx>=0.25.0
+

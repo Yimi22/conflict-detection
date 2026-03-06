@@ -1,0 +1,63 @@
+{
+  "name": "simple_topology",
+  "description": "简单测试拓扑：2个交换机，4个主机",
+  "switches": [
+    {
+      "id": "s1",
+      "dpid": "1",
+      "name": "switch1"
+    },
+    {
+      "id": "s2",
+      "dpid": "2",
+      "name": "switch2"
+    }
+  ],
+  "hosts": [
+    {
+      "id": "h1",
+      "ip": "192.168.1.1",
+      "netmask": "255.255.255.0",
+      "switch": "s1",
+      "port": 1,
+      "name": "host1"
+    },
+    {
+      "id": "h2",
+      "ip": "192.168.2.1",
+      "netmask": "255.255.255.0",
+      "switch": "s2",
+      "port": 1,
+      "name": "host2"
+    },
+    {
+      "id": "h3",
+      "ip": "192.168.1.2",
+      "netmask": "255.255.255.0",
+      "switch": "s1",
+      "port": 2,
+      "name": "host3"
+    },
+    {
+      "id": "h4",
+      "ip": "192.168.2.2",
+      "netmask": "255.255.255.0",
+      "switch": "s2",
+      "port": 2,
+      "name": "host4"
+    }
+  ],
+  "links": [
+    {
+      "from": "s1",
+      "to": "s2",
+      "bandwidth": "100Mbps",
+      "delay": "1ms",
+      "loss": 0
+    }
+  ],
+  "controller": {
+    "type": "ryu",
+    "url": "http://localhost:8080"
+  }
+}
