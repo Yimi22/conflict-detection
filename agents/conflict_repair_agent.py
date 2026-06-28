@@ -303,24 +303,23 @@ class ConflictRepairAgent(BaseAgent):
         from core.detection.engine import ConflictType
         
         for conflict in conflicts:
-            if conflict.conflict_type == ConflictType.PRIORITY_CONFLICT:
-                # 优先级冲突：提高第一个策略的优先级
+            if conflict.conflict_type == ConflictType.BEHAVIOR_CONFLICT:
                 if len(conflict.policy_ids) >= 2:
-                    policy_id = conflict.policy_ids[0]
-                    if policy_id in policy_map:
-                        policy_map[policy_id].priority += 1
-            
-            elif conflict.conflict_type == ConflictType.ACTION_CONFLICT:
-                # 动作冲突：根据优先级决定保留哪个
-                if len(conflict.policy_ids) >= 2:
-                    policies = [policy_map[pid] for pid in conflict.policy_ids if pid in policy_map]
-                    if len(policies) == 2:
-                        p1, p2 = policies
-                        # 保留优先级更高的策略的动作
+                    policies_pair = [policy_map[pid] for pid in conflict.policy_ids if pid in policy_map]
+                    if len(policies_pair) == 2:
+                        p1, p2 = policies_pair
                         if p1.priority < p2.priority:
-                            # 修改p1以避开冲突
-                            # 简单策略：调整作用域
-                            if p1.scope:
-                                # TODO: 实现更智能的修复
-                                pass
+                            policy_map[conflict.policy_ids[0]].priority += 1
+                        elif p2.priority < p1.priority:
+                            policy_map[conflict.policy_ids[1]].priority += 1
+                        else:
+                            policy_map[conflict.policy_ids[0]].priority += 1
+            elif conflict.conflict_type == ConflictType.SHADOWING_CONFLICT:
+                shadowed = (conflict.details or {}).get("shadowed")
+                if shadowed and shadowed in policy_map:
+                    policy_map[shadowed].priority += 1
+            elif conflict.conflict_type == ConflictType.REDUNDANCY_CONFLICT:
+                pass
+            elif conflict.conflict_type == ConflictType.RESOURCE_CONFLICT:
+                pass
 

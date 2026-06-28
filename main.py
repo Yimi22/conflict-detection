@@ -29,6 +29,7 @@ from agents.monitoring_agent import MonitoringAgent
 from rag.knowledge_base import KnowledgeBase
 from utils.logger import setup_logger
 from utils.config import load_config
+from utils.policy_identity import bind_intent_to_policies
 
 
 class PolicyWorkflow:
@@ -66,7 +67,7 @@ class PolicyWorkflow:
         
         self.logger.info("策略工作流初始化完成")
     
-    def run(self, intent: str, max_repair_iterations: int = 3) -> tuple[List[Policy], List[ConflictReport]]:
+    def run(self, intent: str, max_repair_iterations: int = 3) -> tuple[List[Policy], List[ConflictReport], str]:
         """
         执行完整工作流。
         
@@ -75,7 +76,7 @@ class PolicyWorkflow:
             max_repair_iterations: 最大修复迭代次数
             
         Returns:
-            (最终策略列表, 剩余冲突报告列表)
+            (最终策略列表, 剩余冲突报告列表, intent_id)
         """
         self.logger.info(f"开始处理意图: {intent}")
         
@@ -86,13 +87,18 @@ class PolicyWorkflow:
             self.logger.warning("未能从意图中提取策略，使用示例策略")
             policies = self._create_example_policies()
         
+        # 意图层标识：同一 intent 产生的策略集共享 intent_id，供策略层检测后聚合与部署决策
+        intent_id, policies = bind_intent_to_policies(policies)
+        self.logger.info(f"意图实例 ID: {intent_id}，策略数: {len(policies)}")
+        
         self.logger.info(f"翻译得到 {len(policies)} 个策略（Policy IR）")
         for i, policy in enumerate(policies):
             self.logger.info(f"  策略 {i+1}: {policy.action.value}, 优先级={policy.priority}, 作用域={policy.scope}")
         
         # 步骤2: 冲突检测
         self.logger.info("步骤2: 冲突检测...")
-        conflicts = self.detection_agent.execute(policies)
+        intent_analysis = self.detection_agent.analyze_single_intent(policies)
+        conflicts = intent_analysis.conflicts
         self.logger.info(f"检测到 {len(conflicts)} 个冲突")
         
         # 步骤3: 冲突修复（迭代）
@@ -105,7 +111,9 @@ class PolicyWorkflow:
             repaired_policies = self.repair_agent.execute(policies, conflicts)
             
             # 验证修复
-            is_fixed, remaining_conflicts = self.detection_agent.verify_fix(repaired_policies)
+            repaired_analysis = self.detection_agent.analyze_single_intent(repaired_policies)
+            is_fixed = len(repaired_analysis.conflicts) == 0
+            remaining_conflicts = repaired_analysis.conflicts
             
             if is_fixed:
                 self.logger.info("✓ 所有冲突已修复！")
@@ -165,7 +173,7 @@ class PolicyWorkflow:
             if policy.description:
                 self.logger.info(f"  描述: {policy.description}")
         
-        return policies, conflicts
+        return policies, conflicts, intent_id
     
     def _create_example_policies(self) -> List[Policy]:
         """
@@ -342,12 +350,13 @@ def main():
     
     # 运行工作流
     try:
-        final_policies, remaining_conflicts = workflow.run(intent)
+        final_policies, remaining_conflicts, intent_id = workflow.run(intent)
         
         print()
         print("=" * 60)
         print("工作流执行完成")
         print("=" * 60)
+        print(f"意图实例 ID: {intent_id}")
         
         if remaining_conflicts:
             print(f"警告: 仍有 {len(remaining_conflicts)} 个冲突未解决")

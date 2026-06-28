@@ -209,19 +209,55 @@ class KnowledgeBase:
         rules = [
             {
                 "content": "ALLOW和DENY动作在相同匹配条件和作用域下互斥",
-                "metadata": {"type": "rule", "category": "action_conflict"},
+                "metadata": {"id": "rule_action_001", "type": "rule", "category": "action_conflict"},
             },
             {
                 "content": "策略优先级应该唯一，避免执行顺序不确定性",
-                "metadata": {"type": "rule", "category": "priority_conflict"},
+                "metadata": {"id": "rule_priority_001", "type": "rule", "category": "priority_conflict"},
             },
             {
                 "content": "资源约束总和不能超过网络容量",
-                "metadata": {"type": "rule", "category": "resource_conflict"},
+                "metadata": {"id": "rule_resource_001", "type": "rule", "category": "resource_conflict"},
             },
             {
                 "content": "QoS策略需要保证足够的带宽和低延迟",
-                "metadata": {"type": "rule", "category": "qos"},
+                "metadata": {"id": "rule_qos_001", "type": "rule", "category": "qos"},
+            },
+            {
+                "content": "同一流量如果同时命中DENY和QOS，通常应优先保证安全语义，避免对已拒绝流量继续分配资源",
+                "metadata": {"id": "rule_action_002", "type": "rule", "category": "action_conflict"},
+            },
+            {
+                "content": "两条策略的match、scope、time_window完全一致且action相同，属于重复配置，应保留一条并删除其余冗余项",
+                "metadata": {"id": "rule_redundancy_001", "type": "rule", "category": "redundancy_conflict"},
+            },
+            {
+                "content": "若更具体的策略被更泛化且更高优先级的同动作策略完全覆盖，则低优先级策略不可达，属于遮蔽冲突",
+                "metadata": {"id": "rule_shadowing_001", "type": "rule", "category": "shadowing_conflict"},
+            },
+            {
+                "content": "修复行为冲突时应优先尝试缩小match、缩小scope或增加time_window，而不是直接删除所有冲突策略",
+                "metadata": {"id": "rule_repair_001", "type": "rule", "category": "repair_strategy"},
+            },
+            {
+                "content": "修复资源冲突时应优先降低bandwidth_mbps、拆分流量作用域或错开时间窗口，保持关键业务策略优先级更高",
+                "metadata": {"id": "rule_repair_002", "type": "rule", "category": "repair_strategy"},
+            },
+            {
+                "content": "当策略仅在不同交换机作用域生效时，不应被判定为直接冲突；scope是否相交是检测前预筛选的重要条件",
+                "metadata": {"id": "rule_scope_001", "type": "rule", "category": "scope"},
+            },
+            {
+                "content": "时间窗口不重叠的两条策略通常不构成直接冲突，即使match和scope相同也应在预筛选阶段排除",
+                "metadata": {"id": "rule_time_001", "type": "rule", "category": "time_window"},
+            },
+            {
+                "content": "更高优先级的全局ALLOW可能遮蔽局部ALLOW、局部QOS或更细粒度例外规则，设计策略时应避免泛化规则覆盖特例规则",
+                "metadata": {"id": "rule_shadowing_002", "type": "rule", "category": "shadowing_conflict"},
+            },
+            {
+                "content": "策略修复应遵循最小修改原则：优先修改priority、scope、match范围和resource_constraints，尽量保留原始业务意图",
+                "metadata": {"id": "rule_repair_003", "type": "rule", "category": "repair_strategy"},
             },
         ]
         
@@ -232,11 +268,59 @@ class KnowledgeBase:
         cases = [
             {
                 "content": "案例：两个策略在相同时间段内对同一流量应用ALLOW和DENY，解决方案是调整优先级或修改作用域",
-                "metadata": {"type": "case", "category": "action_conflict"},
+                "metadata": {"id": "case_action_001", "type": "case", "category": "action_conflict"},
             },
             {
                 "content": "案例：带宽需求总和超过链路容量，解决方案是降低某些策略的带宽限制或调整优先级",
-                "metadata": {"type": "case", "category": "resource_conflict"},
+                "metadata": {"id": "case_resource_001", "type": "case", "category": "resource_conflict"},
+            },
+            {
+                "content": "案例：策略A允许192.168.1.0/24访问TCP 80端口，策略B拒绝同一网段访问TCP 80端口，二者scope同为switch_1且时间重叠。修复方案：保留DENY作为安全基线，并将ALLOW缩小为TCP 443端口或限定到更小源网段",
+                "metadata": {"id": "case_action_002", "type": "case", "category": "action_conflict"},
+            },
+            {
+                "content": "案例：策略A为租户A视频业务配置QOS 200Mbps，策略B对同一流量执行DENY。修复方案：优先保留DENY，移除对应QOS策略或将QOS仅应用于未被拒绝的业务流量",
+                "metadata": {"id": "case_action_003", "type": "case", "category": "action_conflict"},
+            },
+            {
+                "content": "案例：两条ALLOW策略的match、scope、priority和time_window完全一致，仅description不同。该情况属于冗余冲突。修复方案：合并描述并仅保留一条策略",
+                "metadata": {"id": "case_redundancy_001", "type": "case", "category": "redundancy_conflict"},
+            },
+            {
+                "content": "案例：策略A允许10.0.0.0/8访问数据库端口，策略B允许10.0.1.0/24访问同一数据库端口，二者action相同且priority相同，scope和时间窗口也被A完全包含。修复方案：若B不表达额外意图，则删除B；若B代表特例，则应调整priority或增加额外资源约束避免被视为冗余",
+                "metadata": {"id": "case_redundancy_002", "type": "case", "category": "redundancy_conflict"},
+            },
+            {
+                "content": "案例：高优先级策略允许所有192.168.0.0/16流量通过switch_1，低优先级策略允许192.168.1.0/24访问web服务。由于高优先级策略已覆盖低优先级命中流量，低优先级策略形成遮蔽冲突。修复方案：提高特例规则优先级或缩小泛化规则范围",
+                "metadata": {"id": "case_shadowing_001", "type": "case", "category": "shadowing_conflict"},
+            },
+            {
+                "content": "案例：全局ALLOW策略作用于core_1和agg_1，局部ALLOW策略仅作用于agg_1并携带更细粒度端口范围，但局部策略优先级更低。修复方案：提升局部策略优先级，使特例先匹配；或将全局ALLOW从agg_1作用域中移除",
+                "metadata": {"id": "case_shadowing_002", "type": "case", "category": "shadowing_conflict"},
+            },
+            {
+                "content": "案例：switch_1上三条QOS策略分别预留400Mbps、350Mbps和300Mbps，匹配流量在高峰时段可能同时出现，总需求超过1000Mbps阈值。修复方案：降低非关键业务带宽预算，或将部分策略迁移到不同作用域和时段",
+                "metadata": {"id": "case_resource_002", "type": "case", "category": "resource_conflict"},
+            },
+            {
+                "content": "案例：视频流策略和备份流策略都部署在access_2，且time_window同为20:00-22:00，bandwidth_mbps分别为600和500。修复方案：将备份流时间窗口延后到22:00后，或将带宽下调到总和不超过链路容量",
+                "metadata": {"id": "case_resource_003", "type": "case", "category": "resource_conflict"},
+            },
+            {
+                "content": "案例：一条策略仅作用于switch_1，另一条策略仅作用于switch_2，二者match和action相同。由于scope不相交，不应视为直接冲突。该案例用于说明预筛选应先判断作用域交集",
+                "metadata": {"id": "case_prefilter_001", "type": "case", "category": "prefilter"},
+            },
+            {
+                "content": "案例：两条互斥策略的match和scope相同，但一条仅在工作时间08:00-18:00生效，另一条仅在夜间18:00-24:00生效。由于时间窗口不重叠，预筛选阶段应排除该策略对",
+                "metadata": {"id": "case_prefilter_002", "type": "case", "category": "prefilter"},
+            },
+            {
+                "content": "案例：修复行为冲突时，直接删除两条冲突策略会丢失业务意图。更合理的方案是保留安全规则，细化业务允许规则的源地址、目标端口或作用域，实现最小修改修复",
+                "metadata": {"id": "case_repair_001", "type": "case", "category": "repair_strategy"},
+            },
+            {
+                "content": "案例：在三层Clos拓扑中，汇聚层上的泛化策略覆盖了接入层特定租户策略。修复方案：将租户策略限定在对应access交换机并提高优先级，使其作为特例生效",
+                "metadata": {"id": "case_topology_001", "type": "case", "category": "topology_scope"},
             },
         ]
         

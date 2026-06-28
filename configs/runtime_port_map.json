@@ -1,0 +1,247 @@
+{
+  "controller": {
+    "ip": "127.0.0.1",
+    "port": 6633,
+    "type": "RemoteController"
+  },
+  "switch_ports": {
+    "s1": {
+      "s5": {
+        "port": 1,
+        "peer_intf": "s5-eth1",
+        "peer_type": "OVSSwitch"
+      },
+      "s6": {
+        "port": 2,
+        "peer_intf": "s6-eth1",
+        "peer_type": "OVSSwitch"
+      },
+      "s2": {
+        "port": 3,
+        "peer_intf": "s2-eth1",
+        "peer_type": "OVSSwitch"
+      },
+      "s3": {
+        "port": 4,
+        "peer_intf": "s3-eth1",
+        "peer_type": "OVSSwitch"
+      },
+      "s9": {
+        "port": 5,
+        "peer_intf": "s9-eth1",
+        "peer_type": "OVSSwitch"
+      }
+    },
+    "s2": {
+      "s1": {
+        "port": 1,
+        "peer_intf": "s1-eth3",
+        "peer_type": "OVSSwitch"
+      },
+      "s4": {
+        "port": 2,
+        "peer_intf": "s4-eth1",
+        "peer_type": "OVSSwitch"
+      }
+    },
+    "s3": {
+      "s1": {
+        "port": 1,
+        "peer_intf": "s1-eth4",
+        "peer_type": "OVSSwitch"
+      },
+      "s4": {
+        "port": 2,
+        "peer_intf": "s4-eth2",
+        "peer_type": "OVSSwitch"
+      },
+      "s8": {
+        "port": 3,
+        "peer_intf": "s8-eth1",
+        "peer_type": "OVSSwitch"
+      },
+      "s10": {
+        "port": 4,
+        "peer_intf": "s10-eth1",
+        "peer_type": "OVSSwitch"
+      }
+    },
+    "s4": {
+      "s2": {
+        "port": 1,
+        "peer_intf": "s2-eth2",
+        "peer_type": "OVSSwitch"
+      },
+      "s3": {
+        "port": 2,
+        "peer_intf": "s3-eth2",
+        "peer_type": "OVSSwitch"
+      },
+      "s7": {
+        "port": 3,
+        "peer_intf": "s7-eth1",
+        "peer_type": "OVSSwitch"
+      }
+    },
+    "s5": {
+      "s1": {
+        "port": 1,
+        "peer_intf": "s1-eth1",
+        "peer_type": "OVSSwitch"
+      },
+      "h_stu1": {
+        "port": 2,
+        "peer_intf": "h_stu1-eth0",
+        "peer_type": "Host"
+      },
+      "h_stu2": {
+        "port": 3,
+        "peer_intf": "h_stu2-eth0",
+        "peer_type": "Host"
+      }
+    },
+    "s6": {
+      "s1": {
+        "port": 1,
+        "peer_intf": "s1-eth2",
+        "peer_type": "OVSSwitch"
+      },
+      "h_teacher": {
+        "port": 2,
+        "peer_intf": "h_teacher-eth0",
+        "peer_type": "Host"
+      },
+      "h_admin": {
+        "port": 3,
+        "peer_intf": "h_admin-eth0",
+        "peer_type": "Host"
+      }
+    },
+    "s7": {
+      "s4": {
+        "port": 1,
+        "peer_intf": "s4-eth3",
+        "peer_type": "OVSSwitch"
+      },
+      "h_web": {
+        "port": 2,
+        "peer_intf": "h_web-eth0",
+        "peer_type": "Host"
+      },
+      "h_db": {
+        "port": 3,
+        "peer_intf": "h_db-eth0",
+        "peer_type": "Host"
+      },
+      "h_cache": {
+        "port": 4,
+        "peer_intf": "h_cache-eth0",
+        "peer_type": "Host"
+      },
+      "h_file": {
+        "port": 5,
+        "peer_intf": "h_file-eth0",
+        "peer_type": "Host"
+      }
+    },
+    "s8": {
+      "s3": {
+        "port": 1,
+        "peer_intf": "s3-eth3",
+        "peer_type": "OVSSwitch"
+      },
+      "h_monitor": {
+        "port": 2,
+        "peer_intf": "h_monitor-eth0",
+        "peer_type": "Host"
+      }
+    },
+    "s9": {
+      "s1": {
+        "port": 1,
+        "peer_intf": "s1-eth5",
+        "peer_type": "OVSSwitch"
+      },
+      "h_guest": {
+        "port": 2,
+        "peer_intf": "h_guest-eth0",
+        "peer_type": "Host"
+      }
+    },
+    "s10": {
+      "s3": {
+        "port": 1,
+        "peer_intf": "s3-eth4",
+        "peer_type": "OVSSwitch"
+      },
+      "h_lab1": {
+        "port": 2,
+        "peer_intf": "h_lab1-eth0",
+        "peer_type": "Host"
+      },
+      "h_lab2": {
+        "port": 3,
+        "peer_intf": "h_lab2-eth0",
+        "peer_type": "Host"
+      }
+    }
+  },
+  "path_ports": {
+    "low_bw_path": [
+      {
+        "from": "s1",
+        "to": "s2",
+        "output_port": 3
+      },
+      {
+        "from": "s2",
+        "to": "s1",
+        "output_port": 1
+      },
+      {
+        "from": "s2",
+        "to": "s4",
+        "output_port": 2
+      },
+      {
+        "from": "s4",
+        "to": "s2",
+        "output_port": 1
+      }
+    ],
+    "high_bw_path": [
+      {
+        "from": "s1",
+        "to": "s3",
+        "output_port": 4
+      },
+      {
+        "from": "s3",
+        "to": "s1",
+        "output_port": 1
+      },
+      {
+        "from": "s3",
+        "to": "s4",
+        "output_port": 2
+      },
+      {
+        "from": "s4",
+        "to": "s3",
+        "output_port": 2
+      }
+    ],
+    "mirror_path": [
+      {
+        "from": "s3",
+        "to": "s8",
+        "output_port": 3
+      },
+      {
+        "from": "s8",
+        "to": "s3",
+        "output_port": 1
+      }
+    ]
+  }
+}

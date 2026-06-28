@@ -1,0 +1,15 @@
+[submodule "mininet"]
+	path = mininet
+	url = https://github.com/mininet/mininet
+[submodule "oflops"]
+	path = oflops
+	url = https://github.com/mininet/oflops
+[submodule "oftest"]
+	path = oftest
+	url = https://github.com/floodlight/oftest
+[submodule "openflow"]
+	path = openflow
+	url = https://github.com/mininet/openflow
+[submodule "pox"]
+	path = pox
+	url = https://github.com/noxrepo/pox.git

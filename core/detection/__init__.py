@@ -1,6 +1,6 @@
 """Conflict detection engine module."""
 
-from .engine import ConflictDetector, ConflictReport, ConflictType
+from .engine import ConflictDetector, ConflictReport, ConflictType, prefilter_pair
 
-__all__ = ["ConflictDetector", "ConflictReport", "ConflictType"]
+__all__ = ["ConflictDetector", "ConflictReport", "ConflictType", "prefilter_pair"]
 

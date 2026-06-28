@@ -103,6 +103,7 @@ class IntentRequest(BaseModel):
 
 class PolicyResponse(BaseModel):
     """策略响应模型"""
+    intent_id: Optional[str] = None
     policy_id: Optional[str]
     match: Dict[str, Any]
     action: str
@@ -129,6 +130,7 @@ class WorkflowResponse(BaseModel):
     success: bool
     message: str
     deployment: Optional[Dict[str, Any]] = None  # 可选：策略部署结果
+    intent_id: Optional[str] = None  # 本请求对应的意图实例 ID（策略层检测后据此做意图层部署决策）
 
 
 class DetectionRequest(BaseModel):
@@ -184,17 +186,20 @@ async def translate_intent(request: IntentRequest):
                 policies=[],
                 conflicts=[],
                 success=False,
-                message="未能从意图中提取策略"
+                message="未能从意图中提取策略",
+                intent_id=None,
             )
         
-        # 转换为响应模型
+        from utils.policy_identity import bind_intent_to_policies
+        intent_id, policies = bind_intent_to_policies(policies)
         policy_responses = [_policy_to_dict(p) for p in policies]
         
         return WorkflowResponse(
             policies=policy_responses,
             conflicts=[],
             success=True,
-            message=f"成功生成 {len(policies)} 个策略"
+            message=f"成功生成 {len(policies)} 个策略",
+            intent_id=intent_id,
         )
     except Exception as e:
         logger.error(f"意图翻译失败: {e}", exc_info=True)
@@ -262,14 +267,22 @@ async def run_workflow(request: IntentRequest):
             logger.info(f"使用指定模型: {request.model_name}")
         
         # 执行完整工作流
-        final_policies, remaining_conflicts = workflow.run(
+        final_policies, remaining_conflicts, intent_id = workflow.run(
             request.intent,
             max_repair_iterations=request.max_repair_iterations or 3
         )
         
-        # 如果请求部署到仿真网络
+        # 以意图为单位：仅当该意图对应的策略集无冲突时，才整批下发；有冲突则不下发
         deployment_result = None
-        if request.deploy_to_simulation and final_policies:
+        if request.deploy_to_simulation and final_policies and len(remaining_conflicts) > 0:
+            deployment_result = {
+                "success": False,
+                "skipped": True,
+                "error": "存在未解决冲突，该意图的策略集未下发",
+                "deployed_flows": 0,
+                "total_flows": 0,
+            }
+        elif request.deploy_to_simulation and final_policies:
             try:
                 from simulation.ryu_interface import RealRyuInterface
                 from utils.policy_converter import policies_to_ryu_config
@@ -351,12 +364,14 @@ async def run_workflow(request: IntentRequest):
         policy_responses = [_policy_to_dict(p) for p in final_policies]
         conflict_responses = [_conflict_to_dict(c) for c in remaining_conflicts]
         
+        deployable = len(remaining_conflicts) == 0
         return WorkflowResponse(
             policies=policy_responses,
             conflicts=conflict_responses,
-            success=len(remaining_conflicts) == 0,
-            message=f"工作流执行完成，生成 {len(final_policies)} 个策略，剩余 {len(remaining_conflicts)} 个冲突",
-            deployment=deployment_result
+            success=deployable,
+            message=f"工作流执行完成 [intent_id={intent_id}]，生成 {len(final_policies)} 个策略，剩余 {len(remaining_conflicts)} 个冲突；意图层可部署: {deployable}",
+            deployment=deployment_result,
+            intent_id=intent_id,
         )
     except Exception as e:
         logger.error(f"工作流执行失败: {e}", exc_info=True)
@@ -391,11 +406,13 @@ async def repair_conflicts(request: RepairRequest):
         policy_responses = [_policy_to_dict(p) for p in repaired_policies]
         conflict_responses = [_conflict_to_dict(c) for c in remaining_conflicts]
         
+        iid = repaired_policies[0].intent_id if repaired_policies else None
         return WorkflowResponse(
             policies=policy_responses,
             conflicts=conflict_responses,
             success=is_fixed,
-            message="冲突修复完成" if is_fixed else f"仍有 {len(remaining_conflicts)} 个冲突未解决"
+            message="冲突修复完成" if is_fixed else f"仍有 {len(remaining_conflicts)} 个冲突未解决",
+            intent_id=iid,
         )
     except Exception as e:
         logger.error(f"冲突修复失败: {e}", exc_info=True)
@@ -510,6 +527,7 @@ def _policy_to_dict(policy) -> Dict[str, Any]:
     from core.policy.models import Policy
     
     result = {
+        "intent_id": getattr(policy, "intent_id", None),
         "policy_id": policy.policy_id,
         "action": policy.action.value,
         "scope": list(policy.scope),

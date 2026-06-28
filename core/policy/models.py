@@ -3,6 +3,7 @@ Policy Intermediate Representation (IR) Models.
 
 定义了网络策略的中间表示形式，用于策略分析、冲突检测和修复。
 """
+import ipaddress
 from datetime import datetime
 from enum import Enum
 from typing import Dict, Set, Optional, Any
@@ -39,19 +40,41 @@ class MatchPredicate(BaseModel):
     vlan_id: Optional[int] = Field(default=None, description="VLAN标识")
     
     def overlaps(self, other: "MatchPredicate") -> bool:
-        """
-        检查两个匹配谓词是否重叠（即可能匹配到相同的流量）。
-        
-        TODO: 实现精确的集合交集算法
-        - IP地址范围重叠检测（CIDR子网计算）
-        - 端口范围重叠检测
-        - 其他字段的匹配逻辑
-        """
-        # Placeholder: 简化实现，实际需要精确的集合运算
-        if self.protocol and other.protocol and self.protocol != other.protocol:
+        """检查两个匹配谓词是否可能匹配到同一类流量（预筛选用）。"""
+        if self.protocol and other.protocol and self.protocol.upper() != other.protocol.upper():
             return False
-        # TODO: 实现IP地址范围重叠检测
-        # TODO: 实现端口范围重叠检测
+
+        def _ip_overlap(a: Optional[str], b: Optional[str]) -> bool:
+            if not a or not b:
+                return True
+            try:
+                return ipaddress.ip_network(a, strict=False).overlaps(
+                    ipaddress.ip_network(b, strict=False)
+                )
+            except Exception:
+                return a == b
+
+        if not _ip_overlap(self.src_ip, other.src_ip) or not _ip_overlap(self.dst_ip, other.dst_ip):
+            return False
+
+        def _port_overlap(
+            p1: Optional[tuple], p2: Optional[tuple]
+        ) -> bool:
+            if not p1 or not p2:
+                return True
+            a1, a2 = p1[0], p1[1]
+            b1, b2 = p2[0], p2[1]
+            return max(a1, b1) <= min(a2, b2)
+
+        if not _port_overlap(self.src_port, other.src_port):
+            return False
+        if not _port_overlap(self.dst_port, other.dst_port):
+            return False
+
+        if self.vlan_id is not None and other.vlan_id is not None and self.vlan_id != other.vlan_id:
+            return False
+        if self.dscp is not None and other.dscp is not None and self.dscp != other.dscp:
+            return False
         return True
 
 
@@ -117,8 +140,15 @@ class Policy(BaseModel):
         description="资源约束字典，例如：{'bandwidth_mbps': 100, 'queue_size': 1000, 'latency_ms': 50}"
     )
     
-    # 元数据字段（可选）
-    policy_id: Optional[str] = Field(default=None, description="策略唯一标识符")
+    # 元数据：意图层与策略层关联
+    intent_id: Optional[str] = Field(
+        default=None,
+        description="所属意图实例 ID；同一 intent 翻译出的多条策略共享同一 intent_id，供意图层聚合与部署决策",
+    )
+    policy_id: Optional[str] = Field(
+        default=None,
+        description="策略在所属意图下的唯一标识；冲突检测与报告以策略为单位引用 policy_id",
+    )
     description: Optional[str] = Field(default=None, description="策略描述")
     created_at: Optional[datetime] = Field(default_factory=datetime.now, description="创建时间")
     

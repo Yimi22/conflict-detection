@@ -1,0 +1,420 @@
+{
+  "name": "extended_diamond_campus",
+  "description": "扩展菱形校园网络拓扑，用于在 Mininet/Ryu 上验证行为冲突、冗余冲突、遮蔽冲突和资源冲突。",
+  "controller": {
+    "type": "RemoteController",
+    "ip": "127.0.0.1",
+    "port": 6633,
+    "protocol": "OpenFlow13",
+    "rest_note": "若需要通过 Ryu REST API 下发或查看规则，需要单独启动 ofctl_rest，常见端口为 8080。"
+  },
+  "switches": [
+    {
+      "id": "s1",
+      "dpid": "0000000000000001",
+      "role": "入口核心交换机"
+    },
+    {
+      "id": "s2",
+      "dpid": "0000000000000002",
+      "role": "低带宽路径交换机"
+    },
+    {
+      "id": "s3",
+      "dpid": "0000000000000003",
+      "role": "高带宽路径交换机，同时连接监控区和实验室区"
+    },
+    {
+      "id": "s4",
+      "dpid": "0000000000000004",
+      "role": "出口核心交换机"
+    },
+    {
+      "id": "s5",
+      "dpid": "0000000000000005",
+      "role": "学生区接入交换机"
+    },
+    {
+      "id": "s6",
+      "dpid": "0000000000000006",
+      "role": "教师/管理区接入交换机"
+    },
+    {
+      "id": "s7",
+      "dpid": "0000000000000007",
+      "role": "服务器区接入交换机"
+    },
+    {
+      "id": "s8",
+      "dpid": "0000000000000008",
+      "role": "监控区接入交换机"
+    },
+    {
+      "id": "s9",
+      "dpid": "0000000000000009",
+      "role": "访客区接入交换机"
+    },
+    {
+      "id": "s10",
+      "dpid": "000000000000000a",
+      "role": "实验室区接入交换机"
+    }
+  ],
+  "hosts": [
+    {
+      "id": "h_stu1",
+      "ip": "10.0.1.1/8",
+      "zone": "student_zone",
+      "prefix": "10.0.1.0/24",
+      "switch": "s5",
+      "role": "学生主机 1"
+    },
+    {
+      "id": "h_stu2",
+      "ip": "10.0.1.2/8",
+      "zone": "student_zone",
+      "prefix": "10.0.1.0/24",
+      "switch": "s5",
+      "role": "学生主机 2"
+    },
+    {
+      "id": "h_teacher",
+      "ip": "10.0.2.1/8",
+      "zone": "staff_zone",
+      "prefix": "10.0.2.0/24",
+      "switch": "s6",
+      "role": "教师主机"
+    },
+    {
+      "id": "h_admin",
+      "ip": "10.0.2.2/8",
+      "zone": "staff_zone",
+      "prefix": "10.0.2.0/24",
+      "switch": "s6",
+      "role": "管理主机"
+    },
+    {
+      "id": "h_web",
+      "ip": "10.0.3.1/8",
+      "zone": "server_zone",
+      "prefix": "10.0.3.0/24",
+      "switch": "s7",
+      "role": "Web 服务器"
+    },
+    {
+      "id": "h_db",
+      "ip": "10.0.3.2/8",
+      "zone": "server_zone",
+      "prefix": "10.0.3.0/24",
+      "switch": "s7",
+      "role": "数据库服务器"
+    },
+    {
+      "id": "h_cache",
+      "ip": "10.0.3.3/8",
+      "zone": "server_zone",
+      "prefix": "10.0.3.0/24",
+      "switch": "s7",
+      "role": "缓存服务器"
+    },
+    {
+      "id": "h_file",
+      "ip": "10.0.3.4/8",
+      "mac": "00:00:00:00:00:0c",
+      "zone": "server_zone",
+      "prefix": "10.0.3.0/24",
+      "switch": "s7",
+      "role": "文件服务器"
+    },
+    {
+      "id": "h_monitor",
+      "ip": "10.0.4.1/8",
+      "zone": "monitor_zone",
+      "prefix": "10.0.4.0/24",
+      "switch": "s8",
+      "role": "监控主机"
+    },
+    {
+      "id": "h_guest",
+      "ip": "10.0.5.1/8",
+      "mac": "00:00:00:00:00:09",
+      "zone": "guest_zone",
+      "prefix": "10.0.5.0/24",
+      "switch": "s9",
+      "role": "访客主机"
+    },
+    {
+      "id": "h_lab1",
+      "ip": "10.0.6.1/8",
+      "mac": "00:00:00:00:00:0a",
+      "zone": "lab_zone",
+      "prefix": "10.0.6.0/24",
+      "switch": "s10",
+      "role": "实验室用户主机"
+    },
+    {
+      "id": "h_lab2",
+      "ip": "10.0.6.2/8",
+      "mac": "00:00:00:00:00:0b",
+      "zone": "lab_zone",
+      "prefix": "10.0.6.0/24",
+      "switch": "s10",
+      "role": "实验室设备主机"
+    }
+  ],
+  "links": [
+    {
+      "from": "s5",
+      "to": "s1",
+      "bw_mbps": 20,
+      "delay": "2ms"
+    },
+    {
+      "from": "s6",
+      "to": "s1",
+      "bw_mbps": 20,
+      "delay": "2ms"
+    },
+    {
+      "from": "s1",
+      "to": "s2",
+      "bw_mbps": 5,
+      "delay": "20ms"
+    },
+    {
+      "from": "s2",
+      "to": "s4",
+      "bw_mbps": 5,
+      "delay": "20ms"
+    },
+    {
+      "from": "s1",
+      "to": "s3",
+      "bw_mbps": 20,
+      "delay": "5ms"
+    },
+    {
+      "from": "s3",
+      "to": "s4",
+      "bw_mbps": 20,
+      "delay": "5ms"
+    },
+    {
+      "from": "s4",
+      "to": "s7",
+      "bw_mbps": 20,
+      "delay": "2ms"
+    },
+    {
+      "from": "s3",
+      "to": "s8",
+      "bw_mbps": 10,
+      "delay": "2ms"
+    },
+    {
+      "from": "s9",
+      "to": "s1",
+      "bw_mbps": 20,
+      "delay": "2ms"
+    },
+    {
+      "from": "s10",
+      "to": "s3",
+      "bw_mbps": 20,
+      "delay": "2ms"
+    }
+  ],
+  "host_access_link": {
+    "bw_mbps": 100,
+    "delay": "1ms"
+  },
+  "paths": {
+    "low_bw_path": {
+      "nodes": [
+        "s1",
+        "s2",
+        "s4"
+      ],
+      "bottleneck_mbps": 5
+    },
+    "high_bw_path": {
+      "nodes": [
+        "s1",
+        "s3",
+        "s4"
+      ],
+      "bottleneck_mbps": 20
+    },
+    "mirror_path": {
+      "nodes": [
+        "s3",
+        "s8"
+      ]
+    }
+  },
+  "zones": {
+    "student_zone": {
+      "prefix": "10.0.1.0/24",
+      "switches": [
+        "s5"
+      ],
+      "hosts": [
+        "h_stu1",
+        "h_stu2"
+      ]
+    },
+    "staff_zone": {
+      "prefix": "10.0.2.0/24",
+      "switches": [
+        "s6"
+      ],
+      "hosts": [
+        "h_teacher",
+        "h_admin"
+      ]
+    },
+    "server_zone": {
+      "prefix": "10.0.3.0/24",
+      "switches": [
+        "s7"
+      ],
+      "hosts": [
+        "h_web",
+        "h_db",
+        "h_cache",
+        "h_file"
+      ]
+    },
+    "monitor_zone": {
+      "prefix": "10.0.4.0/24",
+      "switches": [
+        "s8"
+      ],
+      "hosts": [
+        "h_monitor"
+      ]
+    },
+    "guest_zone": {
+      "prefix": "10.0.5.0/24",
+      "switches": [
+        "s9"
+      ],
+      "hosts": [
+        "h_guest"
+      ]
+    },
+    "lab_zone": {
+      "prefix": "10.0.6.0/24",
+      "switches": [
+        "s10"
+      ],
+      "hosts": [
+        "h_lab1",
+        "h_lab2"
+      ]
+    }
+  },
+  "roles": {
+    "student_role": [
+      "h_stu1",
+      "h_stu2"
+    ],
+    "teacher_role": [
+      "h_teacher"
+    ],
+    "admin_role": [
+      "h_admin"
+    ],
+    "guest_role": [
+      "h_guest"
+    ],
+    "lab_user_role": [
+      "h_lab1"
+    ],
+    "device_role": [
+      "h_lab2"
+    ],
+    "server_role": [
+      "h_web",
+      "h_db",
+      "h_cache",
+      "h_file"
+    ]
+  },
+  "services": {
+    "web_service": {
+      "host": "h_web",
+      "ip": "10.0.3.1",
+      "protocol": "tcp",
+      "ports": [
+        80,
+        443
+      ]
+    },
+    "db_service": {
+      "host": "h_db",
+      "ip": "10.0.3.2",
+      "protocol": "tcp",
+      "ports": [
+        3306
+      ]
+    },
+    "cache_service": {
+      "host": "h_cache",
+      "ip": "10.0.3.3",
+      "protocol": "tcp",
+      "ports": [
+        6379
+      ]
+    },
+    "file_service": {
+      "host": "h_file",
+      "ip": "10.0.3.4",
+      "protocol": "tcp",
+      "ports": [
+        2049
+      ]
+    }
+  },
+  "recommended_flows": [
+    {
+      "source": "h_stu1",
+      "target": "h_web",
+      "intent": "学生访问 Web 服务器"
+    },
+    {
+      "source": "h_stu2",
+      "target": "h_cache",
+      "intent": "学生访问缓存服务"
+    },
+    {
+      "source": "h_teacher",
+      "target": "h_db",
+      "intent": "教师访问数据库"
+    },
+    {
+      "source": "h_admin",
+      "target": "h_db",
+      "intent": "管理区访问数据库"
+    },
+    {
+      "source": "h_guest",
+      "target": "h_web",
+      "intent": "访客访问 Web 服务"
+    },
+    {
+      "source": "h_lab1",
+      "target": "h_file",
+      "intent": "实验室学生访问文件服务器"
+    },
+    {
+      "source": "h_lab2",
+      "target": "h_file",
+      "intent": "实验室设备访问文件服务器"
+    }
+  ],
+  "runtime_artifacts": {
+    "port_map_file": "configs/runtime_port_map.json",
+    "usage": "启动 Mininet 拓扑后自动导出，供后续 flow_rule_generator 将 Policy IR 转换为具体 OpenFlow output 端口。"
+  }
+}

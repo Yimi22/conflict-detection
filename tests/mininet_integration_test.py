@@ -171,7 +171,7 @@ class MininetIntegrationTest:
         
         # 验证：应该检测到动作冲突
         has_action_conflict = any(
-            c.conflict_type.value == "ACTION_CONFLICT" for c in conflicts
+            c.conflict_type.value == "BEHAVIOR_CONFLICT" for c in conflicts
         )
         
         if has_action_conflict:
@@ -236,7 +236,7 @@ class MininetIntegrationTest:
         logger.info(f"输入意图: {intent}")
         
         # 执行完整工作流
-        final_policies, remaining_conflicts = self.workflow.run(intent, max_repair_iterations=3)
+        final_policies, remaining_conflicts, _intent_id = self.workflow.run(intent, max_repair_iterations=3)
         
         logger.info(f"生成 {len(final_policies)} 个最终策略")
         logger.info(f"剩余 {len(remaining_conflicts)} 个冲突")

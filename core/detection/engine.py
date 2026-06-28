@@ -1,413 +1,365 @@
 """
-静态冲突检测引擎。
+静态冲突检测引擎（两层结构）。
 
-实现7种冲突类型的检测算法：
-1. Action Conflict: 动作冲突
-2. Scope Shadowing: 作用域遮蔽
-3. Temporal Conflict: 时间冲突
-4. Priority Conflict: 优先级冲突
-5. Resource Conflict: 资源冲突
-6. Implicit Conflict: 隐式冲突
-7. Causal Chain Conflict: 因果链冲突
+第一层：预筛选 —— 仅当 match、scope、time 上可能同时作用于同一类流量时，策略对进入第二层。
+第二层：四类核心冲突 —— 行为、冗余、遮蔽、资源。
 """
-from dataclasses import dataclass
-from enum import Enum
-from typing import List, Set, Dict, Tuple
-from datetime import datetime
+from __future__ import annotations
 
-from core.policy.models import Policy, Action
+import ipaddress
+import re
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any, Dict, List, Set, Tuple
+
+from core.policy.models import Policy, Action, MatchPredicate, TimeWindow
 
 
 class ConflictType(str, Enum):
-    """冲突类型枚举"""
-    ACTION_CONFLICT = "ACTION_CONFLICT"              # 动作冲突
-    SCOPE_SHADOWING = "SCOPE_SHADOWING"              # 作用域遮蔽
-    TEMPORAL_CONFLICT = "TEMPORAL_CONFLICT"          # 时间冲突
-    PRIORITY_CONFLICT = "PRIORITY_CONFLICT"          # 优先级冲突
-    RESOURCE_CONFLICT = "RESOURCE_CONFLICT"          # 资源冲突
-    IMPLICIT_CONFLICT = "IMPLICIT_CONFLICT"          # 隐式冲突
-    CAUSAL_CHAIN_CONFLICT = "CAUSAL_CHAIN_CONFLICT"  # 因果链冲突
+    BEHAVIOR_CONFLICT = "BEHAVIOR_CONFLICT"  # 行为冲突：互斥动作
+    REDUNDANCY_CONFLICT = "REDUNDANCY_CONFLICT"  # 冗余：相同/包含关系下的重复配置
+    SHADOWING_CONFLICT = "SHADOWING_CONFLICT"  # 遮蔽：低优先级规则在效果上不可达
+    RESOURCE_CONFLICT = "RESOURCE_CONFLICT"  # 资源：组合需求超容量
 
 
 @dataclass
 class ConflictReport:
-    """冲突报告：记录检测到的冲突详情"""
     conflict_type: ConflictType
-    policy_ids: List[str]  # 涉及的政策ID列表（至少2个）
-    severity: str = "MEDIUM"  # 严重程度：LOW, MEDIUM, HIGH, CRITICAL
+    policy_ids: List[str]
+    severity: str = "MEDIUM"
     description: str = ""
-    details: Dict = None  # 冲突的详细信息
-    
+    details: Dict[str, Any] = field(default_factory=dict)
+
     def __post_init__(self):
         if self.details is None:
             self.details = {}
 
 
+# ---------------------------------------------------------------------------
+# 第一层：预筛选（可能冲突的策略对）
+# ---------------------------------------------------------------------------
+
+def prefilter_pair(p1: Policy, p2: Policy) -> bool:
+    """
+    判断策略对是否进入第二层检测。
+    条件：匹配可能重叠、作用域相交、时间可重叠（与 Policy.overlaps_with 一致）。
+    """
+    return p1.overlaps_with(p2)
+
+
+# ---------------------------------------------------------------------------
+# Match / 时间 辅助
+# ---------------------------------------------------------------------------
+
+def _match_dump(m: MatchPredicate) -> Dict[str, Any]:
+    d = m.model_dump()
+    for k in ("src_port", "dst_port"):
+        if d.get(k) is not None:
+            d[k] = tuple(d[k])
+    return d
+
+
+def _match_equal(m1: MatchPredicate, m2: MatchPredicate) -> bool:
+    return _match_dump(m1) == _match_dump(m2)
+
+
+def _network_subset_or_equal(small: str, big: str) -> bool:
+    """small 网段是否为 big 的子网或相等（均为 CIDR）。"""
+    try:
+        ns = ipaddress.ip_network(small, strict=False)
+        nb = ipaddress.ip_network(big, strict=False)
+        return ns.subnet_of(nb) or ns == nb
+    except Exception:
+        return small.strip() == big.strip()
+
+
+def _match_more_specific_or_equal(narrow: MatchPredicate, broad: MatchPredicate) -> bool:
+    """
+    narrow 匹配的流量 ⊆ broad 匹配的流量（broad 更泛化或相等）。
+    """
+    if not narrow.protocol and broad.protocol:
+        return False
+    if narrow.protocol and broad.protocol and narrow.protocol != broad.protocol:
+        return False
+
+    for ip_field in ("src_ip", "dst_ip"):
+        nv = getattr(narrow, ip_field)
+        bv = getattr(broad, ip_field)
+        if not nv and bv:
+            return False
+        if nv:
+            if not bv:
+                continue
+            if not _network_subset_or_equal(nv, bv):
+                return False
+    # 端口：narrow 区间 ⊆ broad 区间
+    for port_field in ("src_port", "dst_port"):
+        np = getattr(narrow, port_field)
+        bp = getattr(broad, port_field)
+        if not np and bp:
+            return False
+        if np:
+            if not bp:
+                continue
+            n1, n2 = np
+            b1, b2 = bp
+            if not (b1 <= n1 and n2 <= b2):
+                return False
+    if narrow.vlan_id is not None and broad.vlan_id is not None and narrow.vlan_id != broad.vlan_id:
+        return False
+    if narrow.dscp is not None and broad.dscp is not None and narrow.dscp != broad.dscp:
+        return False
+    return True
+
+
+def _time_subset_or_equal(inner: TimeWindow | None, outer: TimeWindow | None) -> bool:
+    if inner is None and outer is None:
+        return True
+    if inner is None:
+        return True
+    if outer is None:
+        return False
+    return outer.start_time <= inner.start_time and inner.end_time <= outer.end_time
+
+
+def _time_overlap(t1: TimeWindow | None, t2: TimeWindow | None) -> bool:
+    if not t1 or not t2:
+        return True
+    return t1.overlaps(t2)
+
+
+def _mutually_exclusive_actions(a1: Action, a2: Action) -> bool:
+    pairs = {
+        (Action.ALLOW, Action.DENY),
+        (Action.DENY, Action.ALLOW),
+        (Action.DENY, Action.QOS),
+        (Action.QOS, Action.DENY),
+        (Action.DENY, Action.REDIRECT),
+        (Action.REDIRECT, Action.DENY),
+    }
+    return (a1, a2) in pairs
+
+
 class ConflictDetector:
-    """
-    冲突检测引擎。
-    
-    实现对策略集合的全面冲突检测，支持7种冲突类型。
-    """
-    
     def __init__(self, strict_mode: bool = True):
-        """
-        初始化冲突检测器。
-        
-        Args:
-            strict_mode: 严格模式，如果为True则进行更严格的检测
-        """
         self.strict_mode = strict_mode
-    
+        self._capacity_thresholds: Dict[str, float] = {
+            "bandwidth_mbps": 1000.0,
+            "queue_size": 10000.0,
+        }
+
     def detect(self, policies: List[Policy]) -> List[ConflictReport]:
-        """
-        检测策略列表中的所有冲突。
-        
-        Args:
-            policies: 策略列表
-            
-        Returns:
-            冲突报告列表
-        """
         conflicts: List[ConflictReport] = []
-        
-        # 为策略分配ID（如果没有）
         for idx, policy in enumerate(policies):
             if not policy.policy_id:
                 policy.policy_id = f"policy_{idx}"
-        
-        # 检测各种类型的冲突
-        conflicts.extend(self._detect_action_conflicts(policies))
-        conflicts.extend(self._detect_scope_shadowing(policies))
-        conflicts.extend(self._detect_temporal_conflicts(policies))
-        conflicts.extend(self._detect_priority_conflicts(policies))
-        conflicts.extend(self._detect_resource_conflicts(policies))
-        conflicts.extend(self._detect_implicit_conflicts(policies))
-        conflicts.extend(self._detect_causal_chain_conflicts(policies))
-        
-        return conflicts
-    
-    def _detect_action_conflicts(self, policies: List[Policy]) -> List[ConflictReport]:
-        """
-        检测动作冲突。
-        
-        定义：两个策略在重叠的匹配条件、作用域和时间窗口上应用了互斥的动作。
-        
-        算法思路：
-        1. 遍历所有策略对 (p1, p2)
-        2. 检查是否重叠（match + scope + time_window）
-        3. 检查动作是否互斥（如ALLOW vs DENY）
-        4. 生成冲突报告
-        
-        TODO: 完善互斥动作定义矩阵
-        - ALLOW vs DENY: 互斥
-        - QOS vs DENY: 可能互斥（取决于具体场景）
-        - 其他组合的互斥性判断
-        """
-        conflicts: List[ConflictReport] = []
-        
-        # 定义互斥动作对
-        mutually_exclusive_actions: Set[Tuple[Action, Action]] = {
-            (Action.ALLOW, Action.DENY),
-            (Action.DENY, Action.ALLOW),
-        }
-        
+
+        seen_pair_behavior: Set[Tuple[str, str]] = set()
+
+        # ---------- 第二层：基于预筛选对的检测（行为 / 冗余 / 遮蔽）----------
         for i, p1 in enumerate(policies):
-            for j, p2 in enumerate(policies[i+1:], start=i+1):
-                # 检查是否重叠
-                if not p1.overlaps_with(p2):
+            for j, p2 in enumerate(policies[i + 1 :], start=i + 1):
+                if not prefilter_pair(p1, p2):
                     continue
-                
-                # 检查动作是否互斥
-                action_pair = (p1.action, p2.action)
-                if action_pair in mutually_exclusive_actions:
-                    conflicts.append(ConflictReport(
-                        conflict_type=ConflictType.ACTION_CONFLICT,
-                        policy_ids=[p1.policy_id or f"policy_{i}", p2.policy_id or f"policy_{j}"],
-                        severity="HIGH",
-                        description=f"策略 {p1.policy_id} ({p1.action}) 与策略 {p2.policy_id} ({p2.action}) 在重叠区域存在互斥动作",
-                        details={
-                            "action_1": p1.action.value,
-                            "action_2": p2.action.value,
-                            "overlap_scope": list(p1.scope & p2.scope) if p1.scope & p2.scope else [],
-                        }
-                    ))
-        
-        return conflicts
-    
-    def _detect_scope_shadowing(self, policies: List[Policy]) -> List[ConflictReport]:
-        """
-        检测作用域遮蔽。
-        
-        定义：一个策略的作用域完全覆盖另一个策略的作用域，且两者具有冲突的动作/优先级。
-        
-        算法思路：
-        1. 对策略按优先级排序
-        2. 检查是否存在 scope(p1) ⊆ scope(p2) 的情况
-        3. 如果存在，且动作冲突或优先级不合理，则报告
-        
-        TODO: 实现精确的子集检测算法
-        - 需要考虑作用域的层级关系（如交换机层级、端口层级）
-        - 需要定义"完全覆盖"的判定标准
-        """
-        conflicts: List[ConflictReport] = []
-        
-        for i, p1 in enumerate(policies):
-            for j, p2 in enumerate(policies):
-                if i == j:
-                    continue
-                
-                # 检查 p2 的作用域是否完全包含 p1 的作用域
-                # TODO: 实现更精确的子集检测（考虑网络拓扑层级）
-                if p1.scope and p2.scope and p1.scope.issubset(p2.scope):
-                    # 如果匹配条件也重叠，且动作不同
-                    if p1.match.overlaps(p2.match) and p1.action != p2.action:
-                        # 优先级低的策略可能被遮蔽
-                        if p1.priority < p2.priority:
-                            conflicts.append(ConflictReport(
-                                conflict_type=ConflictType.SCOPE_SHADOWING,
-                                policy_ids=[p1.policy_id or f"policy_{i}", p2.policy_id or f"policy_{j}"],
-                                severity="MEDIUM",
-                                description=f"策略 {p2.policy_id} 的作用域完全覆盖策略 {p1.policy_id}，可能导致遮蔽",
-                                details={
-                                    "shadowed_policy": p1.policy_id,
-                                    "shadowing_policy": p2.policy_id,
-                                    "priority_diff": p2.priority - p1.priority,
-                                }
-                            ))
-        
-        return conflicts
-    
-    def _detect_temporal_conflicts(self, policies: List[Policy]) -> List[ConflictReport]:
-        """
-        检测时间冲突。
-        
-        定义：两个策略在重叠的时间窗口内应用了冲突的动作。
-        
-        算法思路：
-        1. 检查所有策略对的时间窗口重叠
-        2. 结合匹配条件、作用域和动作判断是否冲突
-        3. 如果时间窗口重叠且其他条件也重叠且动作冲突，则报告
-        
-        TODO: 优化时间窗口重叠检测算法
-        - 使用区间树或线段树提高效率（当策略数量很大时）
-        """
-        conflicts: List[ConflictReport] = []
-        
-        for i, p1 in enumerate(policies):
-            if not p1.time_window:
-                continue
-            
-            for j, p2 in enumerate(policies[i+1:], start=i+1):
-                if not p2.time_window:
-                    continue
-                
-                # 检查时间窗口重叠
-                if p1.time_window.overlaps(p2.time_window):
-                    # 如果匹配条件和作用域也重叠，且动作不同
-                    if p1.overlaps_with(p2) and p1.action != p2.action:
-                        conflicts.append(ConflictReport(
-                            conflict_type=ConflictType.TEMPORAL_CONFLICT,
-                            policy_ids=[p1.policy_id or f"policy_{i}", p2.policy_id or f"policy_{j}"],
-                            severity="MEDIUM",
-                            description=f"策略 {p1.policy_id} 和 {p2.policy_id} 在重叠的时间窗口内存在冲突",
+                id1, id2 = p1.policy_id, p2.policy_id
+                key = tuple(sorted((id1, id2)))
+
+                # 1) 行为冲突（最高优先）
+                if _mutually_exclusive_actions(p1.action, p2.action):
+                    conflicts.append(
+                        ConflictReport(
+                            conflict_type=ConflictType.BEHAVIOR_CONFLICT,
+                            policy_ids=[id1, id2],
+                            severity="HIGH",
+                            description=(
+                                f"策略 {id1}({p1.action.value}) 与 {id2}({p2.action.value}) "
+                                f"在重叠的时空与匹配条件下动作互斥"
+                            ),
                             details={
-                                "overlap_start": max(p1.time_window.start_time, p2.time_window.start_time).isoformat(),
-                                "overlap_end": min(p1.time_window.end_time, p2.time_window.end_time).isoformat(),
-                            }
-                        ))
-        
-        return conflicts
-    
-    def _detect_priority_conflicts(self, policies: List[Policy]) -> List[ConflictReport]:
-        """
-        检测优先级冲突。
-        
-        定义：
-        1. 相同优先级：两个重叠的策略具有相同的优先级
-        2. 循环依赖：策略之间存在优先级循环依赖
-        
-        算法思路：
-        1. 检测相同优先级：遍历所有策略对，检查优先级是否相等
-        2. 检测循环依赖：构建优先级依赖图，检测是否存在环
-        
-        TODO: 实现循环依赖检测算法
-        - 使用有向图检测环（DFS或拓扑排序）
-        - 定义依赖关系的判断标准（可能基于策略依赖关系，不仅仅是优先级）
-        """
-        conflicts: List[ConflictReport] = []
-        
-        # 检测相同优先级冲突
-        for i, p1 in enumerate(policies):
-            for j, p2 in enumerate(policies[i+1:], start=i+1):
-                if p1.priority == p2.priority and p1.overlaps_with(p2):
-                    conflicts.append(ConflictReport(
-                        conflict_type=ConflictType.PRIORITY_CONFLICT,
-                        policy_ids=[p1.policy_id or f"policy_{i}", p2.policy_id or f"policy_{j}"],
-                        severity="LOW",
-                        description=f"策略 {p1.policy_id} 和 {p2.policy_id} 具有相同的优先级 ({p1.priority})，执行顺序不确定",
-                        details={
-                            "priority": p1.priority,
-                        }
-                    ))
-        
-        # TODO: 实现循环依赖检测
-        # 1. 构建依赖图
-        # 2. 使用DFS检测环
-        # 3. 如果存在环，生成冲突报告
-        
-        return conflicts
-    
-    def _detect_resource_conflicts(self, policies: List[Policy]) -> List[ConflictReport]:
-        """
-        检测资源冲突。
-        
-        定义：多个策略在同一作用域内申请的资源总和超过了可用容量。
-        
-        算法思路：
-        1. 按作用域分组策略
-        2. 对于每个作用域，累加所有策略的资源需求
-        3. 与资源容量比较（需要从网络状态获取）
-        4. 如果超过，则报告
-        
-        TODO: 实现精确的资源累加算法
-        - 需要考虑时间窗口：只有在重叠时间窗口内的策略才累加
-        - 需要定义资源容量来源（从MonitoringAgent获取）
-        - 需要处理不同类型的资源约束（带宽、队列、CPU等）
-        """
-        conflicts: List[ConflictReport] = []
-        
-        # 按作用域分组
-        scope_policies: Dict[frozenset, List[Policy]] = {}
-        for policy in policies:
-            if not policy.scope:
+                                "layer": "static",
+                                "prefilter": True,
+                                "action_1": p1.action.value,
+                                "action_2": p2.action.value,
+                            },
+                        )
+                    )
+                    seen_pair_behavior.add(key)
+                    continue
+
+                # 2) 冗余冲突：同动作，配置重复或包含关系
+                if p1.action == p2.action:
+                    if _match_equal(p1.match, p2.match) and p1.scope == p2.scope:
+                        tw1, tw2 = p1.time_window, p2.time_window
+                        if tw1 == tw2 or (tw1 is None and tw2 is None):
+                            conflicts.append(
+                                ConflictReport(
+                                    conflict_type=ConflictType.REDUNDANCY_CONFLICT,
+                                    policy_ids=[id1, id2],
+                                    severity="LOW",
+                                    description=f"策略 {id1} 与 {id2} 匹配、作用域、时间与动作完全相同，属重复配置",
+                                    details={"kind": "duplicate", "prefilter": True},
+                                )
+                            )
+                            continue
+                    # 一者匹配+作用域+时间被另一者包含，同动作、同优先级 → 冗余
+                    if p1.priority == p2.priority:
+                        if (
+                            p1.scope
+                            and p2.scope
+                            and p1.scope <= p2.scope
+                            and _match_more_specific_or_equal(p1.match, p2.match)
+                            and _time_subset_or_equal(p1.time_window, p2.time_window)
+                            and not _match_equal(p1.match, p2.match)
+                        ):
+                            conflicts.append(
+                                ConflictReport(
+                                    conflict_type=ConflictType.REDUNDANCY_CONFLICT,
+                                    policy_ids=[id1, id2],
+                                    severity="LOW",
+                                    description=(
+                                        f"策略 {id1} 在匹配/作用域/时间上被 {id2} 包含，动作相同且优先级相同，属冗余"
+                                    ),
+                                    details={"kind": "containment", "contained": id1, "container": id2},
+                                )
+                            )
+                            continue
+                        if (
+                            p2.scope <= p1.scope
+                            and _match_more_specific_or_equal(p2.match, p1.match)
+                            and _time_subset_or_equal(p2.time_window, p1.time_window)
+                            and not _match_equal(p1.match, p2.match)
+                        ):
+                            conflicts.append(
+                                ConflictReport(
+                                    conflict_type=ConflictType.REDUNDANCY_CONFLICT,
+                                    policy_ids=[id1, id2],
+                                    severity="LOW",
+                                    description=(
+                                        f"策略 {id2} 在匹配/作用域/时间上被 {id1} 包含，动作相同且优先级相同，属冗余"
+                                    ),
+                                    details={"kind": "containment", "contained": id2, "container": id1},
+                                )
+                            )
+                            continue
+
+                # 3) 遮蔽冲突：同动作，高优先级泛化规则覆盖低优先级更具体规则
+                if p1.action == p2.action:
+                    hi, lo = (p1, p2) if p1.priority > p2.priority else (p2, p1)
+                    hi_id, lo_id = hi.policy_id, lo.policy_id
+                    if hi.priority > lo.priority:
+                        if hi.scope and lo.scope and lo.scope <= hi.scope:
+                            if _match_more_specific_or_equal(lo.match, hi.match) and not _match_equal(
+                                lo.match, hi.match
+                            ):
+                                conflicts.append(
+                                    ConflictReport(
+                                        conflict_type=ConflictType.SHADOWING_CONFLICT,
+                                        policy_ids=[lo_id, hi_id],
+                                        severity="MEDIUM",
+                                        description=(
+                                            f"策略 {lo_id} 较具体但优先级较低，被 {hi_id} 遮蔽，对重叠流量可能永不生效"
+                                        ),
+                                        details={
+                                            "shadowed": lo_id,
+                                            "shadowing": hi_id,
+                                            "prefilter": True,
+                                        },
+                                    )
+                                )
+                            elif _match_equal(lo.match, hi.match):
+                                conflicts.append(
+                                    ConflictReport(
+                                        conflict_type=ConflictType.SHADOWING_CONFLICT,
+                                        policy_ids=[lo_id, hi_id],
+                                        severity="MEDIUM",
+                                        description=(
+                                            f"策略 {lo_id} 与 {hi_id} 匹配与动作相同但优先级更低，后者遮蔽前者"
+                                        ),
+                                        details={
+                                            "shadowed": lo_id,
+                                            "shadowing": hi_id,
+                                            "kind": "same_match",
+                                        },
+                                    )
+                                )
+
+        resource_reports = self._detect_resource_conflicts(policies)
+        seen_res: Set[Tuple[str, frozenset]] = set()
+        for r in resource_reports:
+            k = (r.details.get("switch", ""), frozenset(r.policy_ids))
+            if k in seen_res:
                 continue
-            scope_key = frozenset(policy.scope)
-            if scope_key not in scope_policies:
-                scope_policies[scope_key] = []
-            scope_policies[scope_key].append(policy)
-        
-        # 检查每个作用域的资源使用
-        for scope, scope_policy_list in scope_policies.items():
-            # 累加资源需求
-            total_resources: Dict[str, float] = {}
-            involved_policies: List[str] = []
-            
-            for policy in scope_policy_list:
-                involved_policies.append(policy.policy_id or "unknown")
-                for resource_type, amount in policy.resource_constraints.items():
-                    if resource_type not in total_resources:
-                        total_resources[resource_type] = 0
-                    # 处理字符串形式的数值（如"10Mbps"）
-                    try:
-                        if isinstance(amount, str):
-                            # 提取数字部分
-                            import re
-                            numeric_match = re.search(r'(\d+\.?\d*)', amount)
-                            if numeric_match:
-                                amount = float(numeric_match.group(1))
-                            else:
-                                continue  # 无法解析，跳过
-                        total_resources[resource_type] += float(amount)
-                    except (ValueError, TypeError):
-                        continue  # 无法转换，跳过
-            
-            # TODO: 从MonitoringAgent获取资源容量
-            # capacity = monitoring_agent.get_capacity(scope)
-            # 暂时使用硬编码的阈值
-            capacity_thresholds: Dict[str, float] = {
-                "bandwidth_mbps": 1000.0,  # 假设总带宽1Gbps
-                "queue_size": 10000,
-            }
-            
-            # 检查是否超过容量
-            for resource_type, total_amount in total_resources.items():
-                threshold = capacity_thresholds.get(resource_type)
-                if threshold and total_amount > threshold:
-                    conflicts.append(ConflictReport(
-                        conflict_type=ConflictType.RESOURCE_CONFLICT,
-                        policy_ids=involved_policies,
-                        severity="HIGH",
-                        description=f"作用域 {list(scope)} 的资源 {resource_type} 需求 ({total_amount}) 超过容量阈值 ({threshold})",
-                        details={
-                            "scope": list(scope),
-                            "resource_type": resource_type,
-                            "total_demand": total_amount,
-                            "capacity_threshold": threshold,
-                        }
-                    ))
-        
-        return conflicts
-    
-    def _detect_implicit_conflicts(self, policies: List[Policy]) -> List[ConflictReport]:
-        """
-        检测隐式冲突。
-        
-        定义：隐藏在策略组合中的资源竞争，即使单个策略看起来合理，但组合后可能导致问题。
-        
-        例如：
-        - 策略A：限制带宽到50Mbps
-        - 策略B：保证最低延迟<10ms
-        - 这两个策略在同一链路上可能冲突（低延迟需要充足带宽缓冲）
-        
-        算法思路：
-        1. 识别具有相互制约的资源约束的策略对
-        2. 检查它们是否在同一作用域
-        3. 评估组合效应
-        
-        TODO: 实现隐式冲突检测的启发式算法
-        - 定义资源约束之间的相互制约关系矩阵
-        - 使用规则引擎或知识库匹配冲突模式
-        """
-        conflicts: List[ConflictReport] = []
-        
-        # 定义资源约束之间的相互制约关系
-        # TODO: 从RAG知识库加载冲突模式
-        implicit_conflict_patterns = [
-            {
-                "pattern": [("bandwidth_mbps", "<", 50), ("latency_ms", "<", 10)],
-                "description": "低带宽和高延迟要求可能冲突"
-            },
-            # 更多模式...
-        ]
-        
-        # TODO: 实现模式匹配算法
-        # 1. 对每个策略，检查其资源约束
-        # 2. 查找匹配的冲突模式
-        # 3. 检查是否有其他策略在同一作用域满足模式的另一部分
-        # 4. 如果找到，生成冲突报告
-        
-        return conflicts
-    
-    def _detect_causal_chain_conflicts(self, policies: List[Policy]) -> List[ConflictReport]:
-        """
-        检测因果链冲突。
-        
-        定义：策略之间的依赖关系被破坏，导致因果链断裂。
-        
-        例如：
-        - 策略A：要求流量经过安全网关
-        - 策略B：直接路由流量（绕过安全网关）
-        - 这两个策略的组合破坏了安全策略的因果链
-        
-        算法思路：
-        1. 构建策略依赖图（基于动作类型、作用域等）
-        2. 检测依赖链是否被破坏
-        3. 识别导致破坏的策略组合
-        
-        TODO: 实现因果链检测算法
-        - 定义策略依赖关系的判断标准
-        - 使用图算法检测路径断裂
-        - 可能需要网络拓扑信息来准确判断
-        """
-        conflicts: List[ConflictReport] = []
-        
-        # TODO: 实现因果链检测
-        # 1. 构建策略依赖图
-        #    - 节点：策略
-        #    - 边：依赖关系（如：REDIRECT策略依赖特定路径）
-        # 2. 检测关键路径是否被破坏
-        # 3. 识别破坏依赖的策略组合
-        
+            seen_res.add(k)
+            conflicts.append(r)
         return conflicts
 
+    def _detect_resource_conflicts(self, policies: List[Policy]) -> List[ConflictReport]:
+        """资源冲突：同一交换机上、匹配可重叠的策略对带宽（等）求和超阈值。"""
+        out: List[ConflictReport] = []
+        switches: Set[str] = set()
+        for p in policies:
+            switches |= p.scope
+
+        for s in switches:
+            candidates = [
+                p
+                for p in policies
+                if s in p.scope and p.resource_constraints and "bandwidth_mbps" in p.resource_constraints
+            ]
+            n = len(candidates)
+            parent = list(range(n))
+
+            def find(x: int) -> int:
+                if parent[x] != x:
+                    parent[x] = find(parent[x])
+                return parent[x]
+
+            def union(a: int, b: int) -> None:
+                ra, rb = find(a), find(b)
+                if ra != rb:
+                    parent[rb] = ra
+
+            for a in range(n):
+                for b in range(a + 1, n):
+                    if prefilter_pair(candidates[a], candidates[b]):
+                        union(a, b)
+
+            comps: Dict[int, List[int]] = {}
+            for i in range(n):
+                r = find(i)
+                comps.setdefault(r, []).append(i)
+
+            for _, indices in comps.items():
+                total = 0.0
+                ids: List[str] = []
+                for i in indices:
+                    p = candidates[i]
+                    ids.append(p.policy_id)
+                    amt = p.resource_constraints.get("bandwidth_mbps", 0)
+                    if isinstance(amt, str):
+                        m = re.search(r"(\d+\.?\d*)", amt)
+                        total += float(m.group(1)) if m else 0
+                    else:
+                        try:
+                            total += float(amt)
+                        except (TypeError, ValueError):
+                            pass
+                th = self._capacity_thresholds.get("bandwidth_mbps", 1000.0)
+                if total > th and len(indices) >= 1:
+                    out.append(
+                        ConflictReport(
+                            conflict_type=ConflictType.RESOURCE_CONFLICT,
+                            policy_ids=ids,
+                            severity="HIGH",
+                            description=(
+                                f"交换机 {s} 上可重叠策略对带宽需求合计 {total} Mbps，超过阈值 {th} Mbps"
+                            ),
+                            details={
+                                "switch": s,
+                                "total_demand_mbps": total,
+                                "capacity_threshold": th,
+                                "prefilter": True,
+                            },
+                        )
+                    )
+        return out
