@@ -297,8 +297,8 @@ class ConflictRepairAgent(BaseAgent):
         基于规则的修复（回退方法）。
         
         实现简单的修复规则：
-        - 优先级冲突：调整优先级
-        - 动作冲突：根据优先级决定保留哪个动作
+        - 行为冲突：轻量调整优先级
+        - 遮蔽冲突：提升被遮蔽策略优先级
         """
         from core.detection.engine import ConflictType
         
@@ -322,4 +322,3 @@ class ConflictRepairAgent(BaseAgent):
                 pass
             elif conflict.conflict_type == ConflictType.RESOURCE_CONFLICT:
                 pass
-

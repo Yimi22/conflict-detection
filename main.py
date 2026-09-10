@@ -266,31 +266,29 @@ def main():
                 priority=300,
                 description="拒绝租户A访问HTTP服务（安全策略）"
             ),
-            # 策略3：QoS策略，带宽限制50Mbps
+            # 策略3：QoS策略，带宽限制600Mbps
             Policy(
                 policy_id="policy_3",
                 match=MatchPredicate(
-                    src_ip="192.168.3.0/24",
                     protocol="TCP"
                 ),
                 action=Action.QOS,
                 scope={"switch_1"},
-                priority=200,  # 与策略1相同优先级（优先级冲突）
-                resource_constraints={"bandwidth_mbps": 50},
-                description="限制租户C带宽为50Mbps"
+                priority=200,
+                resource_constraints={"bandwidth_mbps": 600},
+                description="限制租户C带宽为600Mbps"
             ),
-            # 策略4：QoS策略，带宽限制60Mbps（资源冲突）
+            # 策略4：QoS策略，带宽限制500Mbps，与策略3合计超过1000Mbps阈值
             Policy(
                 policy_id="policy_4",
                 match=MatchPredicate(
-                    src_ip="192.168.4.0/24",
                     protocol="TCP"
                 ),
                 action=Action.QOS,
                 scope={"switch_1"},
                 priority=150,
-                resource_constraints={"bandwidth_mbps": 60},
-                description="限制租户D带宽为60Mbps"
+                resource_constraints={"bandwidth_mbps": 500},
+                description="限制租户D带宽为500Mbps"
             ),
         ]
         
@@ -372,4 +370,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-

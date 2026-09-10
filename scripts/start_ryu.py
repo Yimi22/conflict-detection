@@ -7,7 +7,6 @@
 """
 import subprocess
 import sys
-import time
 
 def main():
     """启动Ryu控制器"""
@@ -16,15 +15,17 @@ def main():
     print("=" * 60)
     
     try:
-        # 启动Ryu控制器（使用simple_switch_13应用）
+        # simple_switch_13 提供基础学习交换，ofctl_rest 提供 /stats REST API。
+        apps = ["ryu.app.simple_switch_13", "ryu.app.ofctl_rest"]
         print("正在启动Ryu控制器...")
         print("控制器地址: http://localhost:8080")
         print("OpenFlow端口: 6633")
+        print(f"Ryu应用: {', '.join(apps)}")
         print("=" * 60)
         print()
         
         process = subprocess.Popen(
-            ["ryu-manager", "ryu.app.simple_switch_13"],
+            ["ryu-manager", *apps],
             stdout=sys.stdout,
             stderr=sys.stderr
         )

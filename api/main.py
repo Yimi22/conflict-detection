@@ -488,26 +488,24 @@ async def get_test_policies():
         Policy(
             policy_id="policy_3",
             match=MatchPredicate(
-                src_ip="192.168.3.0/24",
                 protocol="TCP"
             ),
             action=Action.QOS,
             scope={"switch_1"},
             priority=200,
-            resource_constraints={"bandwidth_mbps": 50},
-            description="限制租户C带宽为50Mbps"
+            resource_constraints={"bandwidth_mbps": 600},
+            description="限制租户C带宽为600Mbps"
         ),
         Policy(
             policy_id="policy_4",
             match=MatchPredicate(
-                src_ip="192.168.4.0/24",
                 protocol="TCP"
             ),
             action=Action.QOS,
             scope={"switch_1"},
             priority=150,
-            resource_constraints={"bandwidth_mbps": 60},
-            description="限制租户D带宽为60Mbps"
+            resource_constraints={"bandwidth_mbps": 500},
+            description="限制租户D带宽为500Mbps"
         ),
     ]
     
@@ -592,4 +590,3 @@ def _dict_to_conflict(data: Dict[str, Any]):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
-

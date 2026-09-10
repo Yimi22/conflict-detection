@@ -12,8 +12,8 @@ def create_conflicting_policies() -> list[Policy]:
     
     冲突类型：
     1. 动作冲突：两个策略在相同匹配条件上应用ALLOW和DENY
-    2. 优先级冲突：两个策略具有相同优先级
-    3. 资源冲突：资源需求总和超过容量
+    2. 遮蔽冲突：高优先级泛化策略覆盖低优先级具体策略
+    3. 资源冲突：同一交换机上可重叠QoS策略的资源需求总和超过容量
     """
     policies = []
     
@@ -47,7 +47,7 @@ def create_conflicting_policies() -> list[Policy]:
     )
     policies.append(policy2)
     
-    # 策略3：允许192.168.2.0/24访问443端口，优先级200（与策略1相同）
+    # 策略3：低优先级具体ALLOW，会被策略7的高优先级泛化ALLOW遮蔽
     policy3 = Policy(
         policy_id="policy_3",
         match=MatchPredicate(
@@ -57,38 +57,36 @@ def create_conflicting_policies() -> list[Policy]:
         ),
         action=Action.ALLOW,
         scope={"switch_1"},
-        priority=200,  # 与策略1相同的优先级
+        priority=100,
         description="允许租户B访问HTTPS服务"
     )
     policies.append(policy3)
     
-    # 策略4：QoS策略，带宽限制50Mbps
+    # 策略4：QoS策略，带宽限制600Mbps
     policy4 = Policy(
         policy_id="policy_4",
         match=MatchPredicate(
-            src_ip="192.168.3.0/24",
             protocol="TCP"
         ),
         action=Action.QOS,
         scope={"switch_1"},
         priority=100,
-        resource_constraints={"bandwidth_mbps": 50},
-        description="限制租户C带宽为50Mbps"
+        resource_constraints={"bandwidth_mbps": 600},
+        description="限制租户C带宽为600Mbps"
     )
     policies.append(policy4)
     
-    # 策略5：QoS策略，带宽限制60Mbps（在同一交换机上，资源可能冲突）
+    # 策略5：QoS策略，带宽限制500Mbps，与策略4合计超过1000Mbps阈值
     policy5 = Policy(
         policy_id="policy_5",
         match=MatchPredicate(
-            src_ip="192.168.4.0/24",
             protocol="TCP"
         ),
         action=Action.QOS,
         scope={"switch_1"},
         priority=150,
-        resource_constraints={"bandwidth_mbps": 60},
-        description="限制租户D带宽为60Mbps"
+        resource_constraints={"bandwidth_mbps": 500},
+        description="限制租户D带宽为500Mbps"
     )
     policies.append(policy5)
     
@@ -105,6 +103,20 @@ def create_conflicting_policies() -> list[Policy]:
         description="拒绝所有192.168.0.0/16流量"
     )
     policies.append(policy6)
+
+    # 策略7：高优先级泛化ALLOW，用于遮蔽策略3
+    policy7 = Policy(
+        policy_id="policy_7",
+        match=MatchPredicate(
+            src_ip="192.168.0.0/16",
+            protocol="TCP"
+        ),
+        action=Action.ALLOW,
+        scope={"switch_1", "switch_2"},
+        priority=300,
+        description="允许所有192.168.0.0/16 TCP流量"
+    )
+    policies.append(policy7)
     
     return policies
 
@@ -166,4 +178,3 @@ def test_conflict_detection():
 
 if __name__ == "__main__":
     test_conflict_detection()
-

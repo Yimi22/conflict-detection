@@ -54,9 +54,10 @@ class MininetTestWorkflow:
         logger.info("启动Ryu控制器...")
         
         try:
-            # 启动Ryu控制器（使用simple_switch_13应用）
+            # simple_switch_13 提供基础学习交换，ofctl_rest 提供 /stats REST API。
+            ryu_apps = ["ryu.app.simple_switch_13", "ryu.app.ofctl_rest"]
             self.ryu_process = subprocess.Popen(
-                ["ryu-manager", "ryu.app.simple_switch_13"],
+                ["ryu-manager", *ryu_apps],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True
